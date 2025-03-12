@@ -1,11 +1,8 @@
 import { users, type User, type InsertUser } from "@shared/schema";
-import { db } from "./db";
-import { eq } from "drizzle-orm";
 import session from "express-session";
-import connectPg from "connect-pg-simple";
-import { pool } from "./db";
+import createMemoryStore from "memorystore";
 
-const PostgresSessionStore = connectPg(session);
+const MemoryStore = createMemoryStore(session);
 
 export interface IStorage {
   getUser(id: number): Promise<User | undefined>;
@@ -14,33 +11,56 @@ export interface IStorage {
   sessionStore: session.Store;
 }
 
-export class DatabaseStorage implements IStorage {
+// Memory storage for development
+export class MemStorage implements IStorage {
+  private users: Map<number, User>;
+  currentId: number;
   sessionStore: session.Store;
 
   constructor() {
-    this.sessionStore = new PostgresSessionStore({
-      pool,
-      createTableIfMissing: true,
+    this.users = new Map();
+    this.currentId = 1;
+    this.sessionStore = new MemoryStore({
+      checkPeriod: 86400000,
     });
   }
 
   async getUser(id: number): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.id, id));
-    return user;
+    return this.users.get(id);
   }
 
   async getUserByUsername(username: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.username, username));
-    return user;
+    return Array.from(this.users.values()).find(
+      (user) => user.username === username,
+    );
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
-    const [user] = await db
-      .insert(users)
-      .values(insertUser)
-      .returning();
+    const id = this.currentId++;
+    const user: User = { ...insertUser, id };
+    this.users.set(id, user);
     return user;
   }
 }
 
-export const storage = new DatabaseStorage();
+// Use MemStorage for development
+export const storage = new MemStorage();
+
+// To switch between storage implementations:
+// 1. For development (default): 
+//    export const storage = new MemStorage();
+// 
+// 2. For Prisma/PostgreSQL: 
+//    First run: npx prisma generate
+//    Then uncomment this code:
+//    import { PrismaClient } from '@prisma/client'
+//    const prisma = new PrismaClient()
+//    export const storage = new PrismaStorage()
+//
+// 3. For Supabase (coming soon):
+//    First set these environment variables:
+//    - SUPABASE_URL
+//    - SUPABASE_ANON_KEY
+//    - USE_SUPABASE=true
+//    Then:
+//    export const storage = new SupabaseStorage();
